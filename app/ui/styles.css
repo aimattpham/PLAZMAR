@@ -190,3 +190,10 @@ html, body {
 .vs-nl-form { display: flex; gap: 5px; margin-top: 8px; }
 .vs-nl-form input { flex: 1; min-width: 0; background: #08080B; border: 1px solid var(--line); border-radius: 6px; color: var(--text); font-size: 10px; padding: 5px 7px; }
 .vs-bottom { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 12px; }
+
+/* Embedded inside MvttGPT AI DAW Studio (?embedded=1) */
+body.aether-embedded { background: #08080B; }
+body.aether-embedded .topbar { height: 46px; padding: 0 10px; background: #0B0B0F; }
+body.aether-embedded .brand { display: none; }
+body.aether-embedded .center { padding: 8px; gap: 8px; }
+body.aether-embedded .stage-rail { width: 52px; padding: 8px 3px; }

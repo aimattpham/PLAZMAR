@@ -1,9 +1,111 @@
 // AETHER DAW 3 Frontend Controller — Zero WebAudio! 100% Native C++20 CoreAudio Engine.
+// Supports dual-view live sync: standalone WKWebView OR embedded iframe inside MvttGPT.
+const URL_PARAMS = new URLSearchParams(window.location.search);
+const IS_WKWEBVIEW = Boolean(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.aether);
+const IS_EMBEDDED = URL_PARAMS.get('embedded') === '1';
+const API_BASE = (URL_PARAMS.get('apiBase') || window.location.origin).replace(/\/$/, '');
+let lastSyncRevision = 0;
+
+if (IS_EMBEDDED) {
+  document.addEventListener('DOMContentLoaded', () => document.body.classList.add('aether-embedded'));
+  if (document.body) document.body.classList.add('aether-embedded');
+}
+
 function sendCmd(payload) {
-  if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.aether) {
+  if (IS_WKWEBVIEW) {
     window.webkit.messageHandlers.aether.postMessage(payload);
+    return;
+  }
+  fetch(`${API_BASE}/api/cmd`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }).catch(() => {});
+}
+
+function applySyncedState(state) {
+  if (!state || !state.ok) return;
+  if (typeof state.revision === 'number' && state.revision < lastSyncRevision) return;
+  if (typeof state.revision === 'number') lastSyncRevision = state.revision;
+
+  if (state.patch && state.patch.macros) {
+    document.querySelectorAll('input[data-macro]').forEach(inp => {
+      const m = inp.dataset.macro;
+      if (typeof state.patch.macros[m] === 'number') {
+        const v = Math.max(0, Math.min(1, state.patch.macros[m]));
+        inp.value = v.toFixed(2);
+        const valEl = document.getElementById(inp.dataset.val);
+        if (valEl) valEl.textContent = Math.round(v * 100) + '%';
+      }
+    });
+  }
+  if (state.morph_xy && typeof state.morph_xy.x === 'number' && typeof state.morph_xy.y === 'number') {
+    orbX = state.morph_xy.x;
+    orbY = state.morph_xy.y;
+    const ro = document.getElementById('xyReadout');
+    if (ro) ro.textContent = `X ${orbX.toFixed(2)} · Y ${orbY.toFixed(2)}`;
+    if (typeof drawOrb === 'function') drawOrb();
+  }
+  if (state.locks) {
+    document.querySelectorAll('.lock-pill').forEach(btn => {
+      const lk = btn.dataset.lock;
+      if (lk in state.locks) btn.classList.toggle('locked', Boolean(state.locks[lk]));
+    });
+  }
+  if (state.active_recipe_id) {
+    document.querySelectorAll('.recipe-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.recipeId === state.active_recipe_id);
+    });
+  }
+  if (typeof state.deck_slot === 'number') {
+    document.querySelectorAll('.deck-btn').forEach(btn => {
+      btn.classList.toggle('active', Number(btn.dataset.deck) === state.deck_slot);
+    });
   }
 }
+window.__aetherStateSync = applySyncedState;
+
+// Initial hydration + SSE live sync stream (works in both standalone HTTP & MvttGPT embedded proxy!)
+function connectLiveSync() {
+  if (!API_BASE.startsWith('http') && !API_BASE.startsWith('/')) return;
+  fetch(`${API_BASE}/api/state`).then(r => r.json()).then(applySyncedState).catch(() => {});
+  if (typeof EventSource === 'undefined') return;
+  try {
+    const es = new EventSource(`${API_BASE}/api/events`);
+    es.addEventListener('telemetry', (ev) => {
+      try { window.__aetherTelemetry && window.__aetherTelemetry(JSON.parse(ev.data)); } catch (_) {}
+    });
+    es.addEventListener('stateSync', (ev) => {
+      try { applySyncedState(JSON.parse(ev.data)); } catch (_) {}
+    });
+    es.addEventListener('candidates', (ev) => {
+      try { window.__aetherCandidates && window.__aetherCandidates(JSON.parse(ev.data)); } catch (_) {}
+    });
+    es.addEventListener('vocalResult', (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        window.__aetherVocalResult && window.__aetherVocalResult(d.vsCmd, d.result);
+      } catch (_) {}
+    });
+    es.addEventListener('toast', (ev) => {
+      try { const d = JSON.parse(ev.data); showToast(d.message || ''); } catch (_) {}
+    });
+  } catch (_) {}
+}
+
+window.addEventListener('message', (ev) => {
+  const msg = ev && ev.data;
+  if (!msg || typeof msg !== 'object') return;
+  if (msg.type === 'aether:stopAI') {
+    sendCmd({ cmd: 'stopAI' });
+    showToast('AI stopped. Playback left untouched.');
+  } else if (msg.type === 'aether:panic') {
+    sendCmd({ cmd: 'panic' });
+    showToast('PANIC: Stuck notes released, output silenced.');
+  } else if (msg.type === 'aether:switchStage' && msg.stage) {
+    window.switchStage && window.switchStage(msg.stage);
+  }
+});
 
 function showToast(msg) {
   const el = document.getElementById('toast');
@@ -103,6 +205,7 @@ const rStrip = document.getElementById('recipeStrip');
 RECIPES.forEach(([id, label], idx) => {
   const b = document.createElement('button');
   b.className = 'recipe-btn' + (idx === 0 ? ' active' : '');
+  b.dataset.recipeId = id;
   b.textContent = label;
   b.addEventListener('click', () => {
     document.querySelectorAll('.recipe-btn').forEach(x => x.classList.remove('active'));
@@ -445,3 +548,6 @@ window.__aetherVocalResult = function(vsCmd, res) {
     showToast(`Vocal Studio: ${vsCmd} complete.`);
   }
 };
+
+// Connect dual-view SSE live sync after DOM & canvas helpers initialize
+connectLiveSync();
