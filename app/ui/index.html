@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>AETHER DAW 3 — MVTT PHVM</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Persistent 56px Top Transport -->
+    <header class="topbar">
+      <div class="tb-group">
+        <span class="brand">AETHER <span>3</span></span>
+        <button id="btnPlay" class="tb-btn gold" title="Play / Pause (Space)">&#9654;</button>
+        <button id="btnStop" class="tb-btn" title="Stop">&#9632;</button>
+        <span class="pill mono" id="tempoPill">128.0 BPM · 4/4</span>
+        <button class="pill scope-chip" id="scopeChip" title="Click to change command scope">Bass / Drop 2 / bars 33–48</button>
+      </div>
+      <div class="tb-group">
+        <div class="meter-wrap" title="Native CoreAudio Output Meters">
+          <div class="meter-bar"><div id="meterL" class="meter-fill"></div></div>
+          <div class="meter-bar"><div id="meterR" class="meter-fill"></div></div>
+          <span class="mono tiny" id="audioHealth">48kHz · 256f · 0 xruns</span>
+        </div>
+        <button id="btnPanic" class="tb-btn danger" title="Immediate stuck-note release & silence">PANIC</button>
+        <button id="btnStopAI" class="tb-btn warn" title="Cancel pending AI plans without stopping playback">STOP AI</button>
+        <button id="btnExport" class="tb-btn" title="Export aligned WAV + MIDI">Export</button>
+        <button id="btnSimple" class="tb-btn" title="Toggle Simple / Advanced">Simple</button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <!-- 44px Six-Stage Rail -->
+      <nav class="stage-rail">
+        <button class="stage-btn" data-stage="spark" title="Spark — capture an idea">1<span>Spark</span></button>
+        <button class="stage-btn active" data-stage="sculptor" title="Sound Sculptor — Morph Orb & 4 knobs">2<span>Sculpt</span></button>
+        <button class="stage-btn" data-stage="compose" title="Compose & Groove — Pocket Lab & Songwriting">3<span>Groove</span></button>
+        <button class="stage-btn" data-stage="arrange" title="Arrange & Repaint — Curves & 4-Way Deck">4<span>Arrange</span></button>
+        <button class="stage-btn" data-stage="vocals" title="Vocals — Takes, pitch lane & Finish">5<span>Vocals</span></button>
+        <button class="stage-btn" data-stage="mix" title="Mix & Master — Reversible fixes & blind A/B">6<span>Mix</span></button>
+      </nav>
+
+      <!-- Main Stage Centerpiece -->
+      <main class="center">
+        <!-- Prompt-to-Editable-Sound Command Strip -->
+        <form id="promptForm" class="prompt-strip">
+          <input id="promptInput" type="text" value="tight dark pluck, short tail, wider above the bass" placeholder="Describe a sound or edit (e.g. more glassy, same length)…" />
+          <button type="submit" class="btn-gold">Generate 4 Options</button>
+          <span class="badge-tag mono">OFFLINE-GRAMMAR</span>
+        </form>
+
+        <!-- STAGE 2: Sound Sculptor (Hero Default) -->
+        <section class="stage-view active" id="stage-sculptor">
+          <div class="sculpt-grid">
+            <div class="rack orb-rack">
+              <div class="rack-head">
+                <span>XY Morph Orb <small class="muted">drag to blend 4 corners</small></span>
+                <span class="mono tiny" id="xyReadout">X 0.20 · Y 0.20</span>
+              </div>
+              <div class="orb-wrap">
+                <canvas id="morphCanvas" width="440" height="360"></canvas>
+                <span class="corner tl">Pluck</span>
+                <span class="corner tr">Glass Bell</span>
+                <span class="corner bl">Reese</span>
+                <span class="corner br">Supersaw</span>
+              </div>
+              <div class="recipe-strip" id="recipeStrip"></div>
+            </div>
+
+            <div class="rack knobs-rack">
+              <div class="rack-head"><span>4 Performance Knobs</span><span class="tiny muted">Double-click resets</span></div>
+              <div class="knob-row">
+                <label><span>Energy <small>Cutoff & Drive</small></span><strong id="vEnergy">52%</strong></label>
+                <input type="range" min="0" max="1" step="0.01" value="0.52" data-macro="energy" data-val="vEnergy" />
+              </div>
+              <div class="knob-row">
+                <label><span>Snap <small>How fast it hits</small></span><strong id="vSnap">88%</strong></label>
+                <input type="range" min="0" max="1" step="0.01" value="0.88" data-macro="snap" data-val="vSnap" />
+              </div>
+              <div class="knob-row">
+                <label><span>Space <small>Mono-safe width</small></span><strong id="vSpace">45%</strong></label>
+                <input type="range" min="0" max="1" step="0.01" value="0.45" data-macro="space" data-val="vSpace" />
+              </div>
+              <div class="knob-row">
+                <label><span>Movement <small>LFO Motion</small></span><strong id="vMove">18%</strong></label>
+                <input type="range" min="0" max="1" step="0.01" value="0.18" data-macro="movement" data-val="vMove" />
+              </div>
+
+              <div class="rack-head mt"><span>Locks</span><span class="tiny muted">Preserved on every edit</span></div>
+              <div class="lock-pills">
+                <button type="button" class="lock-pill" data-lock="envelope">Envelope</button>
+                <button type="button" class="lock-pill" data-lock="filter">Filter</button>
+                <button type="button" class="lock-pill" data-lock="oscillator">Oscillator</button>
+                <button type="button" class="lock-pill" data-lock="sub">Sub</button>
+                <button type="button" class="lock-pill" data-lock="effects">FX</button>
+              </div>
+
+              <div class="rack-head mt"><span>4 Editable Candidates</span></div>
+              <div id="candGrid" class="cand-grid">
+                <div class="muted tiny">Click "Generate 4 Options" to render Close, Contrasting, Bold, and Experimental patches.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Playable Computer Keyboard Piano (triggers native C++20 CoreAudio PolySynth!) -->
+          <div class="rack piano-rack">
+            <span class="tiny muted">Play keys (A S D F G H J K) → native CoreAudio PolySynth:</span>
+            <div class="keys" id="pianoKeys"></div>
+          </div>
+        </section>
+
+        <!-- STAGE 1: Spark -->
+        <section class="stage-view" id="stage-spark">
+          <div class="rack hero-card">
+            <h2>Start from a spark</h2>
+            <p class="muted">Zero accounts, zero subscriptions, zero autoplay. Everything saves locally and stays 100% editable.</p>
+            <div class="door-grid">
+              <button class="door-btn" onclick="switchStage('sculptor')"><strong>Make a sound</strong><span>Type adjectives or drag the Morph Orb</span></button>
+              <button class="door-btn" onclick="switchStage('vocals')"><strong>Hum or tap an idea</strong><span>Unprocessed take &amp; timing preserved</span></button>
+              <button class="door-btn" onclick="switchStage('arrange')"><strong>Start a track</strong><span>Two curves + 8-section EDM arc</span></button>
+              <button class="door-btn" onclick="sendCmd({cmd:'models'})"><strong>Inspect local models</strong><span>Read-only cache inventory</span></button>
+            </div>
+          </div>
+        </section>
+
+        <!-- STAGE 3: Compose & Groove -->
+        <section class="stage-view" id="stage-compose">
+          <div class="rack hero-card">
+            <h2>Pocket Lab &amp; Songwriting Desk</h2>
+            <p class="muted">Euclidean rhythms, Bounce, Pocket ms shift, and 3 voice-led harmony choices under your melody.</p>
+            <div class="euclid-row" id="euclidRow"></div>
+          </div>
+        </section>
+
+        <!-- STAGE 4: Arrange & Repaint -->
+        <section class="stage-view" id="stage-arrange">
+          <div class="rack hero-card">
+            <div class="rack-head"><span>Energy (cyan) &amp; Tension (violet) — 8-Section Arc</span></div>
+            <canvas id="curveCanvas" width="840" height="170"></canvas>
+            <div class="deck-row">
+              <span class="tiny muted">4-Way Live Variation Deck (keys 0, 1–4):</span>
+              <button class="deck-btn active" data-deck="0">0 · Original</button>
+              <button class="deck-btn" data-deck="1">1 · A Darker Saw</button>
+              <button class="deck-btn" data-deck="2">2 · B Garage Bounce</button>
+              <button class="deck-btn" data-deck="3">3 · C Vocal Answer</button>
+              <button class="deck-btn" data-deck="4">4 · D Minimal Fakeout</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- STAGE 5: Vocals -->
+        <section class="stage-view" id="stage-vocals">
+          <div class="rack hero-card">
+            <h2>Vocals &amp; Finishing</h2>
+            <p class="muted">Input monitoring defaults <strong>OFF</strong>. Raw takes stay immutable with crash-recoverable chunk recording. Spoken TTS is never labeled as singing synthesis.</p>
+            <p class="tiny recipe-quote">"Record a short line you wrote. Pick a note. Play the preview. Reduce Pitch correction if it sounds stiff. Keep your original."</p>
+          </div>
+        </section>
+
+        <!-- STAGE 6: Mix & Master -->
+        <section class="stage-view" id="stage-mix">
+          <div class="rack hero-card">
+            <h2>Mix &amp; Master</h2>
+            <p class="muted">Exact float bypass identity, attenuation-only level matching (&le; 0.2 LU), mono sub crossover, and final 4x oversampled true-peak limiter.</p>
+            <p class="tiny recipe-quote">"Drop your kick here. Drop your bass here. Press Play. Listen for the low thump. Tap Make space. Switch between Before and After."</p>
+            <p class="tiny recipe-quote">"Choose your finished mix. Press Check. Listen to the loudest part. Match the volume before you pick a version. Save a new copy."</p>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div id="toast" class="toast"></div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
