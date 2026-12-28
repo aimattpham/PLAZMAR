@@ -15,3 +15,9 @@
 | CLAP Plugin ABI | Optional descriptor scan | MIT | Dynamic plugin load (isolated worker) | Permissive |
 | JUCE 8 | **NOT USED** | AGPLv3 / Commercial | Not linked | Avoided to prevent AGPLv3 mislabeling & fee obligations |
 | Cached HuggingFace weights | Read-only external | Per-model | Never bundled or redistributed | Verified per manifest entry before enabling |
+| Seed-VC (`Plachta/Seed-VC` 200M F0 44.1k) | commit `51383efd` | GPL-3.0 | **Isolated out-of-process subprocess** (`seed_vc_subprocess.py`) | Never linked into AETHER C++ binary; verify GPLv3 obligations before any distribution |
+| BigVGAN v2 44.1kHz 128-band | HF snapshot `95a9d1dc` | MIT | Loaded by isolated Seed-VC subprocess | Permissive (external local cache, read-only) |
+| OpenAI Whisper-Small | HF snapshot `973afd24` | MIT | Loaded by isolated Seed-VC subprocess | Permissive (external local cache, read-only) |
+| RMVPE (`rmvpe.pt`) | HF snapshot `e6d0c1a1` | MIT (verify upstream checkpoint provenance) | Loaded by isolated Seed-VC subprocess (CPU float32) | External local cache, read-only |
+| CAMPPlus (`campplus_cn_common.bin`) | Seed-VC local repo | Apache-2.0 | Loaded by isolated Seed-VC subprocess | Permissive (external local cache, read-only) |
+| Applio / RVC v2 wrapper | Local `/Users/mattpham/applio` | MIT (wrapper) | Probed read-only (`applio_adapter.py`) | Currently `BLOCKED_MISSING_PRETRAINED_WEIGHTS`; check RVC base weights if added |

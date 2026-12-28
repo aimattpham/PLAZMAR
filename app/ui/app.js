@@ -19,6 +19,10 @@ window.switchStage = function(stageId) {
   document.querySelectorAll('.stage-btn').forEach(b => b.classList.toggle('active', b.dataset.stage === stageId));
   document.querySelectorAll('.stage-view').forEach(v => v.classList.toggle('active', v.id === 'stage-' + stageId));
   if (stageId === 'arrange') drawCurves();
+  if (stageId === 'vocals') {
+    initVocalStudioUI();
+    sendCmd({ cmd: 'vocalStudio', vsCmd: 'status', payload: {} });
+  }
 };
 document.querySelectorAll('.stage-btn').forEach(btn => {
   btn.addEventListener('click', () => window.switchStage(btn.dataset.stage));
@@ -257,4 +261,187 @@ window.__aetherTelemetry = function(t) {
   document.getElementById('meterR').style.width = r + '%';
   document.getElementById('audioHealth').textContent =
     `48kHz · 256f · ${t.avgMs.toFixed(2)}ms avg · ${t.xruns} xruns · ${t.voices}v`;
+};
+
+// === Personal AI Vocal Studio Controller (100% Native CoreAudio Auditioning, Zero WebAudio) ===
+let vsInitialized = false;
+let vsState = { variations: {}, midi_notes: [], controls: {} };
+
+const VS_CONTROLS = [
+  ['intimacy', 'Intimacy', 'regen'], ['power', 'Power', 'regen'], ['emotion', 'Emotion', 'regen'],
+  ['airiness', 'Airiness', 'regen'], ['brightness', 'Brightness', 'live'], ['warmth', 'Warmth', 'live'],
+  ['vibrato', 'Vibrato', 'regen'], ['energy', 'Energy', 'regen'], ['naturalness', 'Naturalness', 'live'],
+  ['vocal_identity_strength', 'Identity', 'regen'], ['pronunciation', 'Pronunciation', 'regen'], ['timing_precision', 'Timing', 'regen']
+];
+
+function initVocalStudioUI() {
+  if (vsInitialized) return;
+  vsInitialized = true;
+  const wrap = document.getElementById('vsEmotionSliders');
+  if (wrap) {
+    wrap.innerHTML = '';
+    VS_CONTROLS.forEach(([id, label, kind]) => {
+      const row = document.createElement('div');
+      row.className = 'vs-srow';
+      row.innerHTML = `<span class="lbl">${label}</span><input type="range" min="0" max="1" step="0.01" value="0.55" data-vs-ctrl="${id}" /><span class="tag ${kind}">${kind.toUpperCase()}</span>`;
+      wrap.appendChild(row);
+    });
+  }
+  const nat = document.getElementById('vsNatHighSlider');
+  if (nat) nat.addEventListener('input', () => {
+    document.getElementById('vNatHigh').textContent = Math.round(Number(nat.value) * 100) + '%';
+  });
+  const nlForm = document.getElementById('vsNlForm');
+  if (nlForm) nlForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const txt = document.getElementById('vsNlInput').value.trim();
+    if (!txt) return;
+    sendCmd({ cmd: 'vocalStudio', vsCmd: 'nl_edit', payload: { instruction: txt } });
+  });
+  // Default illustrative range keyboard (46..65 comfortable)
+  renderVsRangeKeys(null);
+  drawVsCanvas([]);
+}
+
+window.toggleVsHelp = function() {
+  document.getElementById('vsHelpDrawer')?.classList.toggle('hidden');
+};
+window.vsFocusLyrics = function() {
+  document.getElementById('vsLyricsInput')?.focus();
+};
+window.vsAction = function(vsCmd) {
+  const lyrics = document.getElementById('vsLyricsInput')?.value || '';
+  const esTarget = document.getElementById('vsEsTarget')?.value || 'latam_neutral';
+  showToast(`Running Vocal Studio: ${vsCmd}…`);
+  sendCmd({ cmd: 'vocalStudio', vsCmd, payload: { lyrics, spanish_target: esTarget } });
+};
+window.vsStartCurriculum = function(prog) {
+  const esTarget = document.getElementById('vsEsTarget')?.value || 'latam_neutral';
+  sendCmd({ cmd: 'vocalStudio', vsCmd: 'curriculum_create', payload: { program_id: prog, spanish_target: esTarget } });
+};
+window.vsMixPreset = function(presetId) {
+  sendCmd({ cmd: 'vocalStudio', vsCmd: 'mix_vocal', payload: { preset_id: presetId } });
+};
+window.vsAuditionSlot = function(slot) {
+  const v = vsState.variations && vsState.variations[slot];
+  if (v && v.wav_path) {
+    sendCmd({ cmd: 'auditionWav', path: v.wav_path, keepPosition: true, gainDb: 0.0 });
+    showToast(`Auditioning Slot ${slot}: ${v.label || ''} (CoreAudio frame-synced)`);
+  } else {
+    showToast(`Slot ${slot} not rendered yet. Click "Render A–D".`);
+  }
+};
+
+function renderVsRangeKeys(rp) {
+  const box = document.getElementById('vsRangeKeys');
+  if (!box) return;
+  box.innerHTML = '';
+  const map = (rp && rp.keyboard_map) ? rp.keyboard_map.slice(0, 48) : null;
+  for (let i = 0; i < 48; i++) {
+    const k = document.createElement('div');
+    let zone = 'out_of_range';
+    if (map && map[i]) zone = map[i].zone;
+    else {
+      const m = 36 + i;
+      if (m >= 48 && m <= 65) zone = 'recorded_comfortable';
+      else if (m >= 46 && m <= 68) zone = 'estimated_usable';
+      else if (m >= 43 && m <= 72) zone = 'experimental_generated';
+    }
+    k.className = 'vs-rkey ' + zone;
+    box.appendChild(k);
+  }
+}
+
+function drawVsCanvas(notes) {
+  const c = document.getElementById('vsCanvas');
+  if (!c) return;
+  const ctx = c.getContext('2d');
+  const w = c.width, h = c.height;
+  ctx.fillStyle = '#070709';
+  ctx.fillRect(0, 0, w, h);
+  // Subtle grid
+  ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+  for (let i = 1; i < 6; i++) {
+    ctx.beginPath(); ctx.moveTo(0, (i / 6) * h); ctx.lineTo(w, (i / 6) * h); ctx.stroke();
+  }
+  if (!notes || !notes.length) {
+    ctx.fillStyle = '#8E8E98'; ctx.font = '12px -apple-system, sans-serif';
+    ctx.fillText('Click "Create Melody" or "Generate Singing" to render editable notes & waveform.', 18, h / 2);
+    return;
+  }
+  const maxT = Math.max(2.0, ...notes.map(n => n.end_sec || 1));
+  const minP = Math.min(...notes.map(n => n.pitch)) - 2;
+  const maxP = Math.max(...notes.map(n => n.pitch)) + 2;
+  notes.forEach(n => {
+    const x = (n.start_sec / maxT) * (w - 20) + 10;
+    const nw = Math.max(12, ((n.end_sec - n.start_sec) / maxT) * (w - 20) - 2);
+    const y = h - 22 - ((n.pitch - minP) / Math.max(1, maxP - minP)) * (h - 46);
+    ctx.fillStyle = n.language === 'es' ? 'rgba(34,211,238,0.85)' : 'rgba(212,175,55,0.9)';
+    ctx.fillRect(x, y, nw, 14);
+    ctx.fillStyle = '#09090B'; ctx.font = 'bold 10px -apple-system, sans-serif';
+    ctx.fillText(n.lyric || '', x + 4, y + 10);
+  });
+}
+
+window.__aetherVocalResult = function(vsCmd, res) {
+  if (!res || !res.ok) {
+    showToast(`Vocal Studio error (${vsCmd}): ${(res && res.error) || 'unknown'}`);
+    return;
+  }
+  if (vsCmd === 'status') {
+    const okSeed = res.seed_vc && res.seed_vc.inference_ready;
+    const badge = document.getElementById('vsSeedBadge');
+    if (badge) badge.textContent = okSeed ? 'Seed-VC 44.1k READY' : 'UNAVAILABLE';
+    const dBox = document.getElementById('vsDiagList');
+    if (dBox) {
+      const aStat = res.applio ? res.applio.training_status : 'UNKNOWN';
+      const dsStat = res.stage_a?.diffsinger?.status || 'UNKNOWN';
+      const acStat = res.stage_a?.ace_step_1_5?.status || 'UNKNOWN';
+      dBox.innerHTML =
+        `<div>Seed-VC Inf: <span class="badge-ok">MPS+CPU READY</span></div>` +
+        `<div>Seed-VC Train: <span class="badge-warn">BLOCKED (OpenVoiceV2)</span></div>` +
+        `<div>AETHER Adapter: <span class="badge-ok">READY</span></div>` +
+        `<div>Applio/RVC: <span class="badge-warn">${aStat.replace('BLOCKED_','')}</span></div>` +
+        `<div>DiffSinger: <span class="badge-warn">${dsStat.replace('BLOCKED_','')}</span></div>` +
+        `<div>ACE-Step 1.5: <span class="badge-warn">${acStat.replace('BLOCKED_','')}</span></div>`;
+    }
+    const pList = document.getElementById('vsProfileList');
+    if (pList && Array.isArray(res.profiles) && res.profiles.length) {
+      pList.innerHTML = '';
+      res.profiles.forEach(p => {
+        const c = document.createElement('div');
+        c.className = 'vs-profile-card';
+        c.innerHTML = `<strong>${p.display_name}</strong>${p.is_fine_tuned ? 'Trained Adapter' : 'Zero-Shot (NOT fine-tuned)'} · ${p.total_reference_duration_sec}s`;
+        pList.appendChild(c);
+      });
+    }
+    if (res.session) {
+      vsState = res.session;
+      if (Array.isArray(res.session.midi_notes)) drawVsCanvas(res.session.midi_notes);
+      if (res.session.range_profile) renderVsRangeKeys(res.session.range_profile);
+    }
+  } else if (vsCmd === 'create_profile_demo') {
+    showToast(`Profile created: ${res.profile?.display_name} (real EN + ES Seed-VC demos rendered).`);
+    sendCmd({ cmd: 'vocalStudio', vsCmd: 'status', payload: {} });
+  } else if (vsCmd === 'mode4_melody') {
+    drawVsCanvas(res.options[1]?.midi_notes || []);
+    showToast('4 original melody & phrasing options generated.');
+  } else if (vsCmd === 'mode1_sing') {
+    drawVsCanvas(res.midi_notes || []);
+    document.getElementById('vsTakeMeta').textContent = `Seed-VC ${res.device || 'mps'} · RTF ${res.rtf ?? '?'} · cos ${res.campplus_cosine_similarity ?? '?'}`;
+    if (res.converted_wav) sendCmd({ cmd: 'auditionWav', path: res.converted_wav, keepPosition: false });
+    showToast('Two-stage singing rendered & playing via native CoreAudio.');
+  } else if (vsCmd === 'generate_variations') {
+    vsState.variations = res.variations || {};
+    showToast('4-Way Vocal Variation Deck (0, A–D) ready at -18 LUFS.');
+  } else if (vsCmd === 'mix_vocal') {
+    if (res.processed_stem_wav) sendCmd({ cmd: 'auditionWav', path: res.processed_stem_wav, keepPosition: false });
+    showToast(`Vocal mixed (${res.preset_label}) at ${res.processed_lufs} LUFS.`);
+  } else if (vsCmd === 'nl_edit') {
+    showToast(`Applied: ${(res.changes || []).slice(0, 2).join(', ')}`);
+  } else if (vsCmd === 'undo') {
+    showToast(`Undid: ${res.undid || 'last edit'}`);
+  } else {
+    showToast(`Vocal Studio: ${vsCmd} complete.`);
+  }
 };

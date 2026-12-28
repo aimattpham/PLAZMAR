@@ -19,7 +19,9 @@
 #include "engine/instruments/morph_orb.hpp"
 #include "engine/instruments/poly_synth.hpp"
 #include <atomic>
+#include <cmath>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -41,10 +43,18 @@ struct EngineState {
     std::atomic<bool> stop_ai_flag{false};
     int last_midi_note{53};
     std::string session_dir;
+    std::string workspace_root;
+
+    // Lock-free atomic-swapped Vocal Preview player (ZERO locks / allocs / Python on CoreAudio RT!)
+    std::shared_ptr<const aether::StereoBuffer> vocal_preview_buf;
+    std::atomic<size_t> vocal_playhead{0};
+    std::atomic<bool> vocal_playing{false};
+    std::atomic<float> vocal_gain{1.0f};
 
     EngineState() {
         const char* home = std::getenv("HOME");
         session_dir = std::string(home ? home : "/tmp") + "/Documents/AETHER_DAW_Sessions";
+        workspace_root = "/Users/mattpham/Desktop/AI Apps/AetherDAW";
         fs::create_directories(session_dir);
         synth.prepare(48000.0);
         active_patch = aether::find_recipe_by_id("pluck");
@@ -59,6 +69,24 @@ struct EngineState {
     void start_audio() {
         hal.start(48000.0, 256, [this](float* out_l, float* out_r, int frames) {
             synth.render_block(out_l, out_r, frames, true);
+            if (vocal_playing.load(std::memory_order_acquire)) {
+                auto buf = std::atomic_load_explicit(&vocal_preview_buf, std::memory_order_acquire);
+                if (buf && buf->frames() > 0) {
+                    size_t pos = vocal_playhead.load(std::memory_order_relaxed);
+                    const float g = vocal_gain.load(std::memory_order_relaxed);
+                    const size_t total = static_cast<size_t>(buf->frames());
+                    for (int i = 0; i < frames; ++i) {
+                        if (pos >= total) {
+                            vocal_playing.store(false, std::memory_order_release);
+                            break;
+                        }
+                        out_l[i] += buf->left[pos] * g;
+                        out_r[i] += buf->right[pos] * g;
+                        ++pos;
+                    }
+                    vocal_playhead.store(pos, std::memory_order_relaxed);
+                }
+            }
             float pl = 0.0f, pr = 0.0f;
             for (int i = 0; i < frames; ++i) {
                 pl = std::max(pl, std::abs(out_l[i]));
@@ -186,6 +214,7 @@ std::string json_esc(const std::string& s) {
         self.engine->synth.note_off(note);
     } else if ([cmd isEqualToString:@"panic"]) {
         self.engine->synth.panic();
+        self.engine->vocal_playing.store(false, std::memory_order_release);
         self.engine->transport.pause();
     } else if ([cmd isEqualToString:@"stopAI"]) {
         self.engine->stop_ai_flag.store(true);
@@ -193,7 +222,62 @@ std::string json_esc(const std::string& s) {
         self.engine->transport.play();
     } else if ([cmd isEqualToString:@"stop"]) {
         self.engine->transport.stop();
+        self.engine->vocal_playing.store(false, std::memory_order_release);
         self.engine->synth.panic();
+    } else if ([cmd isEqualToString:@"stopAudition"]) {
+        self.engine->vocal_playing.store(false, std::memory_order_release);
+    } else if ([cmd isEqualToString:@"auditionWav"]) {
+        // Off-thread WAV load + linear resample (44.1k -> 48k) + frame-synced A/B swap!
+        NSString* wavPath = msg[@"path"] ?: @"";
+        BOOL keepPos = msg[@"keepPosition"] ? [msg[@"keepPosition"] boolValue] : NO;
+        float gainDb = msg[@"gainDb"] ? [msg[@"gainDb"] floatValue] : 0.0f;
+        float gainLin = std::pow(10.0f, gainDb / 20.0f);
+        if (wavPath.length > 0) {
+            std::string pathStr([wavPath UTF8String]);
+            EngineState* eng = self.engine;
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                auto buf = std::make_shared<aether::StereoBuffer>();
+                if (!aether::load_audio_file(pathStr, *buf, nullptr, 48000.0) || buf->frames() <= 0) return;
+                eng->vocal_gain.store(gainLin, std::memory_order_relaxed);
+                std::atomic_store_explicit(&eng->vocal_preview_buf, std::shared_ptr<const aether::StereoBuffer>(buf), std::memory_order_release);
+                const size_t total = static_cast<size_t>(buf->frames());
+                if (!keepPos || eng->vocal_playhead.load(std::memory_order_relaxed) >= total) {
+                    eng->vocal_playhead.store(0, std::memory_order_relaxed);
+                }
+                eng->vocal_playing.store(true, std::memory_order_release);
+            });
+        }
+    } else if ([cmd isEqualToString:@"vocalStudio"]) {
+        // Async off-thread Python CLI call (NEVER blocks UI or CoreAudio thread!)
+        NSString* vsCmd = msg[@"vsCmd"] ?: @"status";
+        NSDictionary* payload = [msg[@"payload"] isKindOfClass:[NSDictionary class]] ? msg[@"payload"] : @{};
+        NSData* jsonData = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
+        NSString* payloadStr = jsonData ? [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding] : @"{}";
+        self.engine->stop_ai_flag.store(false);
+        EngineState* eng = self.engine;
+        WKWebView* wv = self.webView;
+        NSString* pyPath = [NSString stringWithFormat:@"%s/workers/.venv/bin/python", eng->workspace_root.c_str()];
+        NSString* cliPath = [NSString stringWithFormat:@"%s/workers/vocal_studio/cli_api.py", eng->workspace_root.c_str()];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSTask* task = [[NSTask alloc] init];
+            task.executableURL = [NSURL fileURLWithPath:pyPath];
+            task.arguments = @[cliPath, @"--cmd", vsCmd, @"--payload-json", payloadStr];
+            NSPipe* outPipe = [NSPipe pipe];
+            task.standardOutput = outPipe;
+            task.standardError = [NSPipe pipe];
+            NSError* err = nil;
+            if (![task launchAndReturnError:&err]) {
+                return;
+            }
+            NSData* outData = [[outPipe fileHandleForReading] readDataToEndOfFile];
+            [task waitUntilExit];
+            if (eng->stop_ai_flag.load()) return;
+            NSString* outStr = [[NSString alloc] initWithData:outData encoding:NSUTF8StringEncoding] ?: @"{\"ok\":false}";
+            dispatch_async(dispatch_get_main_queue(), ^{
+                NSString* js = [NSString stringWithFormat:@"window.__aetherVocalResult && window.__aetherVocalResult('%@', %@);", vsCmd, outStr];
+                [wv evaluateJavaScript:js completionHandler:nil];
+            });
+        });
     } else if ([cmd isEqualToString:@"deck"]) {
         int slot = [msg[@"slot"] intValue];
         self.engine->transport.queue_deck_slot(slot, aether::QuantizeSwitchMode::NextBeat);

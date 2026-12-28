@@ -149,12 +149,120 @@
           </div>
         </section>
 
-        <!-- STAGE 5: Vocals -->
+        <!-- STAGE 5: Personal AI Vocal Studio (Two-Stage SVC — Seed-VC 200M F0 44.1k) -->
         <section class="stage-view" id="stage-vocals">
-          <div class="rack hero-card">
-            <h2>Vocals &amp; Finishing</h2>
-            <p class="muted">Input monitoring defaults <strong>OFF</strong>. Raw takes stay immutable with crash-recoverable chunk recording. Spoken TTS is never labeled as singing synthesis.</p>
-            <p class="tiny recipe-quote">"Record a short line you wrote. Pick a note. Play the preview. Reduce Pitch correction if it sounds stiff. Keep your original."</p>
+          <!-- Beginner-first 6 Action Bar + Modes 1-6 + Help Toggle -->
+          <div class="rack vs-topbar">
+            <div class="vs-actions">
+              <button type="button" class="vs-btn gold" onclick="vsAction('create_profile_demo')">1. Create My Voice</button>
+              <button type="button" class="vs-btn" onclick="vsFocusLyrics()">2. Write Lyrics</button>
+              <button type="button" class="vs-btn" onclick="vsAction('mode4_melody')">3. Create Melody</button>
+              <button type="button" class="vs-btn" onclick="vsAction('mode1_sing')">4. Generate Singing</button>
+              <button type="button" class="vs-btn" onclick="vsAction('mix_vocal')">5. Make It Sound Better</button>
+              <button type="button" class="vs-btn" onclick="vsAction('generate_harmonies')">6. Add To Song</button>
+            </div>
+            <div class="vs-meta">
+              <select id="vsModeSel" class="vs-select" title="Six Vocal Creation Modes">
+                <option value="sing_it_for_me">Mode 1: Sing it for me</option>
+                <option value="improve_my_singing">Mode 2: Improve my singing</option>
+                <option value="hum_to_finished_vocal">Mode 3: Hum to finished vocal</option>
+                <option value="lyrics_to_melody">Mode 4: Lyrics to melody</option>
+                <option value="midi_to_my_voice">Mode 5: MIDI to my voice</option>
+                <option value="convert_a_guide_vocal">Mode 6: Convert a guide vocal</option>
+              </select>
+              <button type="button" class="vs-btn tiny" onclick="toggleVsHelp()">? Help</button>
+              <button type="button" class="vs-btn tiny" onclick="vsAction('status')">Refresh</button>
+            </div>
+          </div>
+
+          <!-- Concept Help Popover (Hidden until requested) -->
+          <div id="vsHelpDrawer" class="rack vs-help hidden">
+            <div><strong>Two-Stage Singing Voice Conversion (SVC)</strong> — Separates <em>Stage A (Performance: melody, lyrics, emotion)</em> from <em>Stage B (Identity: Seed-VC 200M F0 44.1 kHz in your voice)</em>. Zero cloud uploads; monitoring defaults OFF; raw takes stay immutable. Press <code>Undo</code> to revert any NL edit.</div>
+            <button type="button" class="vs-btn tiny" onclick="toggleVsHelp()">Close</button>
+          </div>
+
+          <!-- 3-Column Core Workspace: LEFT (Profiles/Lab) | CENTER (Waveform/Lyrics/MIDI/Range) | RIGHT (Emotion/Eval) -->
+          <div class="vs-grid">
+            <!-- LEFT: Voice Profiles, Bilingual Recording Curriculum, Training Lab & Honest Diagnostics -->
+            <aside class="rack vs-col">
+              <div class="rack-head"><span>Voice Profiles</span><span class="tiny badge-ok" id="vsSeedBadge">Checking…</span></div>
+              <div id="vsProfileList" class="vs-list">
+                <div class="muted tiny">Click "Create My Voice" to build a local zero-shot profile (EN + ES demos).</div>
+              </div>
+
+              <div class="rack-head mt"><span>Bilingual Curriculum</span><span class="tiny muted">Sections A–I</span></div>
+              <select id="vsEsTarget" class="vs-select full">
+                <option value="latam_neutral">Neutral Latin American Spanish</option>
+                <option value="mexican">Mexican Spanish</option>
+                <option value="colombian">Colombian (Andean) Spanish</option>
+                <option value="caribbean">Caribbean Spanish</option>
+                <option value="rioplatense">Rioplatense (AR/UY)</option>
+              </select>
+              <div class="vs-prog-row">
+                <button type="button" class="vs-btn tiny" onclick="vsStartCurriculum('quick_start')">Quick Start</button>
+                <button type="button" class="vs-btn tiny" onclick="vsStartCurriculum('standard')">Standard</button>
+                <button type="button" class="vs-btn tiny" onclick="vsStartCurriculum('advanced')">Advanced</button>
+              </div>
+
+              <div class="rack-head mt"><span>Backend Diagnostics</span><span class="tiny muted">Honest Status</span></div>
+              <div id="vsDiagList" class="vs-diag tiny mono"></div>
+            </aside>
+
+            <!-- CENTER: Waveform + Editable MIDI + Lyrics/Syllables + Comfortable Range Keyboard -->
+            <section class="rack vs-col vs-center">
+              <div class="rack-head">
+                <span>Waveform · Editable Melody · Bilingual Lyrics</span>
+                <span class="tiny muted" id="vsTakeMeta">No take rendered yet</span>
+              </div>
+              <textarea id="vsLyricsInput" class="vs-lyrics" rows="2" placeholder="Original English, Spanish, or bilingual lyrics…">Into the light we rise tonight / Brilla la noche en mi corazón</textarea>
+              <canvas id="vsCanvas" width="660" height="170"></canvas>
+              <div class="vs-syl-row" id="vsSyllables"></div>
+
+              <div class="rack-head mt">
+                <span>Comfortable Vocal Range Keyboard</span>
+                <span class="tiny muted">Recorded · Estimated · Experimental</span>
+              </div>
+              <div id="vsRangeKeys" class="vs-range-keys"></div>
+              <div class="tiny muted" id="vsRangeNote">Acoustic estimate for creative production only — never a medical diagnosis.</div>
+            </section>
+
+            <!-- RIGHT: Natural High Notes + 12 Emotion Controls + NL Commands + Honest Quality Eval -->
+            <aside class="rack vs-col">
+              <div class="rack-head"><span>Natural High Notes</span><span class="tiny mono" id="vNatHigh">72%</span></div>
+              <input type="range" min="0" max="1" step="0.01" value="0.72" id="vsNatHighSlider" class="vs-slider" />
+
+              <div class="rack-head mt"><span>12 Emotional Controls</span><span class="tiny muted">LIVE / REGEN</span></div>
+              <div id="vsEmotionSliders" class="vs-sliders"></div>
+
+              <form id="vsNlForm" class="vs-nl-form">
+                <input id="vsNlInput" type="text" placeholder="e.g. Make the Spanish pronunciation clearer" />
+                <button type="submit" class="vs-btn gold tiny">Apply</button>
+              </form>
+
+              <div class="rack-head mt"><span>Quality Evaluation</span><span class="tiny muted">No fake 100/100</span></div>
+              <div id="vsEvalBox" class="tiny mono muted">Render a vocal to inspect CAMPPlus cosine, F0 cent error, SNR &amp; intelligibility.</div>
+            </aside>
+          </div>
+
+          <!-- BOTTOM: 4-Way Vocal Variation Deck + Harmonies + Smart Vocal Mix -->
+          <div class="rack vs-bottom">
+            <div class="vs-deck-group">
+              <span class="tiny muted">4-Way Deck (loudness-matched):</span>
+              <button type="button" class="vs-btn tiny" onclick="vsAuditionSlot('0')">0 · Original</button>
+              <button type="button" class="vs-btn tiny" onclick="vsAuditionSlot('A')">A · Intimate</button>
+              <button type="button" class="vs-btn tiny" onclick="vsAuditionSlot('B')">B · Powerful</button>
+              <button type="button" class="vs-btn tiny" onclick="vsAuditionSlot('C')">C · Airy Euphoric</button>
+              <button type="button" class="vs-btn tiny" onclick="vsAuditionSlot('D')">D · Modern EDM</button>
+              <button type="button" class="vs-btn tiny gold" onclick="vsAction('generate_variations')">Render A–D</button>
+            </div>
+            <div class="vs-deck-group">
+              <span class="tiny muted">Mix:</span>
+              <button type="button" class="vs-btn tiny" onclick="vsMixPreset('natural')">Natural</button>
+              <button type="button" class="vs-btn tiny" onclick="vsMixPreset('modern_edm')">Modern EDM</button>
+              <button type="button" class="vs-btn tiny" onclick="vsMixPreset('festival_anthem')">Festival</button>
+              <button type="button" class="vs-btn tiny" onclick="vsAction('undo')">Undo</button>
+              <button type="button" class="vs-btn tiny" onclick="sendCmd({cmd:'stopAudition'})">Stop Vocal</button>
+            </div>
           </div>
         </section>
 
