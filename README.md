@@ -1,4 +1,4 @@
-# AETHER DAW 3 — Native C++20 Real-Time Audio Engine & AI-Assisted DAW
+# PLAZMAR — Native C++20 Real-Time Audio Engine & AI-Assisted DAW
 
 Standalone, private macOS digital audio workstation built around a **single native C++20 CoreAudio engine**, lock-free real-time audio path, prompt-to-editable-sound synthesis, XY Morph Orb, isolated plugin hosting, local offline **Seed-VC 200M F0 44.1 kHz Personal AI Vocal Studio**, and a loopback HTTP + SSE **dual-view live sync bridge** (`127.0.0.1:41937`).
 
@@ -100,3 +100,4 @@ bash scripts/benchmark.sh           # 30-minute endurance benchmark
 - Optional external weights absent locally: `OpenVoiceV2`/`se_db.pt` (upstream Seed-VC `train.py`), `Applio/RVC` base `.pth`/`.onnx` weights, `DiffSinger` voicebank, `ACE-Step 1.5` snapshot.
 - `Seed-VC` (GPL-3.0) runs strictly out-of-process; `Rubber Band 4.0.0` carries GPL-2.0/commercial terms. Review `docs/LICENSES.md` prior to distributing binaries.
 - Live 30-minute physical-speaker playback and human blinded listening evaluations on Matt's recorded bilingual voice remain manual checks.
+# PLAZMAR
